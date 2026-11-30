@@ -1,0 +1,5 @@
+# fang-sast's own ignore file.
+# tests/fixtures/ holds intentionally vulnerable lab samples used by the
+# test suite -- they are supposed to be flagged, so they are excluded
+# from self-scans of this repo.
+tests/fixtures/
