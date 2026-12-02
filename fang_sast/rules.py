@@ -130,9 +130,13 @@ RULES: tuple[Rule, ...] = (
         languages=("py", "js"),
         patterns=(
             # cursor.execute("SELECT ..." + var) / % var / f-string / .format(
-            r"""\bexecute\s*\(\s*(?:"[^"]*"\s*\+|f["'][^"']*\{|["'][^"']*"\s*%\s*|\.format\s*\()""",
-            r"""\bquery\s*\(\s*(?:"[^"]*"\s*\+|f["'][^"']*\{|`[^`]*\$\{)""",
-            r"""\bexecute\s*\(\s*f["']""",
+            # Single- and double-quoted strings alike: the old patterns
+            # hardcoded a double quote as the closing quote, so
+            # execute('SELECT ...' % var) and execute('...' + var) for a
+            # non-SELECT keyword were silently missed.
+            r"""\bexecute(?:many)?\s*\(\s*(?:["'][^"']*["']\s*\+|f["'][^"']*\{|["'][^"']*["']\s*%\s*|\.format\s*\()""",
+            r"""\bquery\s*\(\s*(?:["'][^"']*["']\s*\+|["'][^"']*["']\s*%\s*|f["'][^"']*\{|`[^`]*\$\{)""",
+            r"""\bexecute(?:many)?\s*\(\s*f["']""",
             r"""["']\s*(SELECT|INSERT|UPDATE|DELETE)\b[^"']*["']\s*\+""",
             r"""["']\s*(SELECT|INSERT|UPDATE|DELETE)\b[^"']*\{""",
         ),
@@ -153,6 +157,9 @@ RULES: tuple[Rule, ...] = (
         patterns=(
             r"""\.innerHTML\s*=""",
             r"""\.outerHTML\s*=""",
+            # insertAdjacentHTML parses its argument as HTML, exactly like
+            # an innerHTML assignment.
+            r"""\binsertAdjacentHTML\s*\(""",
         ),
         fix="Use textContent for plain text, or a sanitizer (e.g. DOMPurify) "
             "before assigning HTML. Never assign untrusted data to innerHTML.",
@@ -208,6 +215,9 @@ RULES: tuple[Rule, ...] = (
             r"""marshal\.(loads?|load)\s*\(""",
             r"""shelve\.open\s*\(""",
             r"""yaml\.load\s*\(\s*[^,)]*\)""",  # yaml.load() without a Loader
+            # yaml.load() WITH an explicitly unsafe Loader is just as bad
+            # as no Loader at all (SafeLoader / FullLoader stay clean).
+            r"""yaml\.load\s*\([^)]*Loader\s*=\s*(yaml\.)?(Loader|UnsafeLoader)\b""",
             r"""yaml\.unsafe_load\s*\(""",
         ),
         fix="Use a safe format (JSON) or, for YAML, yaml.safe_load(). Never "
@@ -225,6 +235,8 @@ RULES: tuple[Rule, ...] = (
         languages=("py", "js"),
         patterns=(
             r"""hashlib\.(md5|sha1)\s*\(""",
+            # hashlib.new("md5", ...) picks the algorithm by name.
+            r"""hashlib\.new\s*\(\s*["'](md5|sha1)["']""",
             r"""createHash\s*\(\s*["'](md5|sha1)["']\s*\)""",
             r"""\bmd5\s*\(""",
         ),
@@ -263,6 +275,10 @@ RULES: tuple[Rule, ...] = (
             r"""os\.system\s*\(""",
             r"""os\.popen\s*\(""",
             r"""subprocess\.\w+\s*\([^)]*shell\s*=\s*True""",
+            # `from subprocess import Popen` style: the bare function name
+            # with shell=True is the same risk (the shell=True anchor
+            # keeps this from matching ordinary calls).
+            r"""\b(Popen|check_output|check_call|call|run)\s*\([^)]*shell\s*=\s*True""",
             r"""commands\.getoutput\s*\(""",
             r"""child_process\.(exec|execSync|spawnSync)\s*\(""",
             r"""require\s*\(\s*["']child_process["']\s*\)\s*\.\s*exec""",
@@ -286,6 +302,9 @@ RULES: tuple[Rule, ...] = (
         languages=("py", "js"),
         patterns=(
             r"""requests\.(get|post|put|delete|head)\s*\(\s*(?!["'])[A-Za-z_][A-Za-z0-9_]*""",
+            # requests.request("GET", url): same variable-URL risk, with
+            # the method as the first argument and the URL second.
+            r"""requests\.request\s*\(\s*["'][^"']*["']\s*,\s*(?!["'])[A-Za-z_][A-Za-z0-9_]*""",
             r"""urllib\.request\.urlopen\s*\(\s*(?!["'])[A-Za-z_][A-Za-z0-9_]*""",
             r"""\bhttpx\.(get|post)\s*\(\s*(?!["'])[A-Za-z_][A-Za-z0-9_]*""",
             r"""\bfetch\s*\(\s*(?!["'`])[A-Za-z_][A-Za-z0-9_]*""",
@@ -364,6 +383,12 @@ RULES: tuple[Rule, ...] = (
         languages=("py",),
         patterns=(
             r"""SECRET_KEY\s*=\s*["'][^"']{8,}["']""",
+            # SECRET_KEY = os.environ.get("SECRET_KEY", "literal") still
+            # hardcodes the fallback value in source -- same exposure as
+            # a plain literal (an env lookup with NO fallback stays clean).
+            r"""SECRET_KEY\s*=\s*os\.environ\.get\s*\([^,]+,\s*["'][^"']{8,}["']""",
+            r"""app\.secret_key\s*=\s*os\.environ\.get\s*\([^,]+,\s*["'][^"']{8,}["']""",
+            r"""app\.config\s*\[\s*["']SECRET_KEY["']\s*\]\s*=\s*os\.environ\.get\s*\([^,]+,\s*["'][^"']{8,}["']""",
             r"""app\.secret_key\s*=\s*["'][^"']{8,}["']""",
             r"""app\.config\s*\[\s*["']SECRET_KEY["']\s*\]\s*=\s*["'][^"']{8,}["']""",
         ),
@@ -382,6 +407,9 @@ RULES: tuple[Rule, ...] = (
         patterns=(
             r"""verify_signature["']?\s*[:=]\s*(False|false)""",
             r"""jwt\.decode\s*\([^)]*verify\s*[:=]\s*(False|false)""",
+            # algorithms=["none"] accepts unsigned tokens -- forging a
+            # token is then just a matter of setting alg: none.
+            r"""algorithms\s*[:=]\s*\[[^\]]*["'](?i:none)["']""",
         ),
         fix="Always verify JWT signatures against the trusted key/algorithm. "
             "Never accept tokens without verification.",
@@ -417,6 +445,9 @@ RULES: tuple[Rule, ...] = (
         patterns=(
             r"""Access-Control-Allow-Origin["']?\s*[:=]\s*["']\*["']""",
             r"""CORS\s*\(\s*[^)]*origins\s*=\s*["']\*["']""",
+            # Flask-CORS dict form: CORS(app, resources={r"/*":
+            # {"origins": "*"}}) -- the key/value form, not origins=.
+            r"""origins["']?\s*[:=]\s*["']\*["']""",
             r"""allow_origins\s*=\s*\[\s*["']\*["']\s*\]""",
             r"""origin\s*:\s*["']\*["']""",
         ),

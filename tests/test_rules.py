@@ -81,6 +81,22 @@ class TestSecrets(unittest.TestCase):
         findings = scan_snippet('SECRET_KEY = os.environ["SECRET_KEY"]\n')
         self.assertEqual(findings, [])
 
+    def test_fang213_env_get_fallback_literal_is_flagged(self):
+        # os.environ.get("SECRET_KEY", "literal") still hardcodes the
+        # fallback value in source.
+        findings = scan_snippet(
+            'SECRET_KEY = os.environ.get("SECRET_KEY", '
+            '"hardcoded-fallback-123")\n'
+        )
+        self.assertIn("FANG-213", rule_ids(findings))
+        self.assertNotIn("FANG-101", rule_ids(findings))
+
+    def test_fang213_env_get_without_fallback_is_clean(self):
+        findings = scan_snippet(
+            'SECRET_KEY = os.environ.get("SECRET_KEY")\n'
+        )
+        self.assertEqual(findings, [])
+
 
 class TestInjection(unittest.TestCase):
     def test_fang201_sql_concat(self):
@@ -88,6 +104,33 @@ class TestInjection(unittest.TestCase):
             'cursor.execute("SELECT * FROM users WHERE id = " + user_id)\n'
         )
         self.assertIn("FANG-201", rule_ids(findings))
+
+    def test_fang201_sql_percent_format_single_quotes(self):
+        # The old pattern hardcoded a double quote as the closing quote,
+        # so %-formatting in single quotes was silently missed.
+        findings = scan_snippet(
+            "cursor.execute('SELECT * FROM users WHERE id = %s' % user_id)\n"
+        )
+        self.assertIn("FANG-201", rule_ids(findings))
+
+    def test_fang201_sql_concat_single_quotes_non_select(self):
+        # Single-quoted concatenation of a non-SELECT statement was
+        # missed too (the keyword-based fallback only knew SELECT etc.).
+        findings = scan_snippet("cursor.execute('DROP TABLE ' + table)\n")
+        self.assertIn("FANG-201", rule_ids(findings))
+
+    def test_fang201_sql_executemany_concat(self):
+        findings = scan_snippet(
+            'cursor.executemany("DROP TABLE " + table)\n'
+        )
+        self.assertIn("FANG-201", rule_ids(findings))
+
+    def test_fang201_parameterised_percent_is_clean(self):
+        # '%s' as a bound parameter placeholder is not string formatting.
+        findings = scan_snippet(
+            "cursor.execute('SELECT * FROM t WHERE id = %s', (user_id,))\n"
+        )
+        self.assertEqual(findings, [])
 
     def test_fang201_sql_fstring(self):
         findings = scan_snippet(
@@ -103,6 +146,13 @@ class TestInjection(unittest.TestCase):
 
     def test_fang202_innerhtml(self):
         findings = scan_snippet("el.innerHTML = userInput;\n", suffix=".js")
+        self.assertIn("FANG-202", rule_ids(findings))
+
+    def test_fang202_insert_adjacent_html(self):
+        # insertAdjacentHTML parses its argument as HTML, like innerHTML.
+        findings = scan_snippet(
+            "el.insertAdjacentHTML('beforeend', userHtml);\n", suffix=".js"
+        )
         self.assertIn("FANG-202", rule_ids(findings))
 
     def test_fang202_textcontent_is_clean(self):
@@ -135,6 +185,16 @@ class TestInjection(unittest.TestCase):
         findings = scan_snippet(
             'subprocess.run("rm -rf " + path, shell=True)\n'
         )
+        self.assertIn("FANG-208", rule_ids(findings))
+
+    def test_fang208_bare_popen_shell_true(self):
+        # `from subprocess import Popen` style: the bare name with
+        # shell=True is the same risk and was missed.
+        findings = scan_snippet("Popen('ls ' + user_input, shell=True)\n")
+        self.assertIn("FANG-208", rule_ids(findings))
+
+    def test_fang208_bare_run_shell_true(self):
+        findings = scan_snippet('run("ls " + user_input, shell=True)\n')
         self.assertIn("FANG-208", rule_ids(findings))
 
     def test_fang208_arg_list_is_clean(self):
@@ -181,6 +241,28 @@ class TestDeserializationCrypto(unittest.TestCase):
         findings = scan_snippet('config = yaml.load(open("config.yaml"))\n')
         self.assertIn("FANG-205", rule_ids(findings))
 
+    def test_fang205_yaml_load_unsafe_loader(self):
+        # yaml.load() WITH an explicitly unsafe Loader is as bad as no
+        # Loader at all; the old pattern only matched the no-Loader form.
+        findings = scan_snippet(
+            "config = yaml.load(stream, Loader=yaml.Loader)\n"
+        )
+        self.assertIn("FANG-205", rule_ids(findings))
+        findings = scan_snippet(
+            "config = yaml.load(stream, Loader=yaml.UnsafeLoader)\n"
+        )
+        self.assertIn("FANG-205", rule_ids(findings))
+
+    def test_fang205_yaml_load_safe_loader_is_clean(self):
+        findings = scan_snippet(
+            "config = yaml.load(stream, Loader=yaml.SafeLoader)\n"
+        )
+        self.assertEqual(findings, [])
+        findings = scan_snippet(
+            "config = yaml.load(stream, Loader=yaml.FullLoader)\n"
+        )
+        self.assertEqual(findings, [])
+
     def test_fang205_yaml_safe_load_is_clean(self):
         findings = scan_snippet('config = yaml.safe_load(open("config.yaml"))\n')
         self.assertEqual(findings, [])
@@ -188,6 +270,17 @@ class TestDeserializationCrypto(unittest.TestCase):
     def test_fang206_md5(self):
         findings = scan_snippet("h = hashlib.md5(data).hexdigest()\n")
         self.assertIn("FANG-206", rule_ids(findings))
+
+    def test_fang206_hashlib_new_md5(self):
+        # hashlib.new("md5", ...) picks the algorithm by name and was missed.
+        findings = scan_snippet('h = hashlib.new("md5", data).hexdigest()\n')
+        self.assertIn("FANG-206", rule_ids(findings))
+
+    def test_fang206_hashlib_new_sha256_is_clean(self):
+        findings = scan_snippet(
+            'h = hashlib.new("sha256", data).hexdigest()\n'
+        )
+        self.assertEqual(findings, [])
 
     def test_fang206_sha256_is_clean(self):
         findings = scan_snippet("h = hashlib.sha256(data).hexdigest()\n")
@@ -221,6 +314,17 @@ class TestMisconfigAndNetwork(unittest.TestCase):
     def test_fang209_requests_variable_url(self):
         findings = scan_snippet("resp = requests.get(user_url)\n")
         self.assertIn("FANG-209", rule_ids(findings))
+
+    def test_fang209_requests_request_variable_url(self):
+        # requests.request("GET", url) takes the URL second and was missed.
+        findings = scan_snippet('resp = requests.request("GET", user_url)\n')
+        self.assertIn("FANG-209", rule_ids(findings))
+
+    def test_fang209_requests_request_literal_url_is_clean(self):
+        findings = scan_snippet(
+            'resp = requests.request("GET", "https://example.com")\n'
+        )
+        self.assertEqual(findings, [])
 
     def test_fang209_literal_url_is_clean(self):
         findings = scan_snippet(
@@ -259,6 +363,19 @@ class TestMisconfigAndNetwork(unittest.TestCase):
         )
         self.assertIn("FANG-214", rule_ids(findings))
 
+    def test_fang214_jwt_alg_none(self):
+        # algorithms=["none"] accepts unsigned tokens -- a forger only
+        # needs to set alg: none. The old patterns missed this entirely.
+        findings = scan_snippet(
+            'jwt.decode(token, key, algorithms=["none"])\n'
+        )
+        self.assertIn("FANG-214", rule_ids(findings))
+        findings = scan_snippet(
+            'jwt.verify(token, key, { algorithms: ["none"] });\n',
+            suffix=".js",
+        )
+        self.assertIn("FANG-214", rule_ids(findings))
+
     def test_fang214_jwt_verified_is_clean(self):
         findings = scan_snippet(
             'jwt.decode(token, key=PUBLIC_KEY, algorithms=["RS256"])\n'
@@ -268,6 +385,14 @@ class TestMisconfigAndNetwork(unittest.TestCase):
     def test_fang216_wildcard_cors(self):
         findings = scan_snippet(
             'CORS(app, origins="*")\n'
+        )
+        self.assertIn("FANG-216", rule_ids(findings))
+
+    def test_fang216_wildcard_cors_dict_form(self):
+        # Flask-CORS dict form: {"origins": "*"} -- the old patterns
+        # only knew the origins="*" keyword form.
+        findings = scan_snippet(
+            'CORS(app, resources={r"/*": {"origins": "*"}})\n'
         )
         self.assertIn("FANG-216", rule_ids(findings))
 
