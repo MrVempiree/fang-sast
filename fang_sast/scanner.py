@@ -8,11 +8,15 @@ exact file and line number plus the offending line as evidence.
 from __future__ import annotations
 
 import fnmatch
+import logging
 import os
+import re
 from dataclasses import dataclass, field
 
 from . import rules as rules_mod
 from .rules import Rule, SEVERITY_RANK
+
+logger = logging.getLogger("fang_sast")
 
 # Extensions scanned, and which language each maps to.
 EXTENSION_LANGUAGE = {
@@ -71,6 +75,9 @@ class ScanResult:
     files_scanned: int = 0
     files_skipped: int = 0
     errors: list[str] = field(default_factory=list)
+    # Non-fatal problems (e.g. a file that could not be read): the scan
+    # continues, but the user is told instead of silently skipping it.
+    warnings: list[str] = field(default_factory=list)
 
     def counts_by_severity(self) -> dict[str, int]:
         counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
@@ -126,8 +133,16 @@ def _language_for(path: str) -> str | None:
     return EXTENSION_LANGUAGE.get(os.path.splitext(path)[1].lower())
 
 
-def scan_file(path: str, rel_path: str) -> list[Finding]:
-    """Scan one file, returning its findings (empty list if clean)."""
+def scan_file(path: str, rel_path: str,
+              errors: list[str] | None = None,
+              warnings: list[str] | None = None) -> list[Finding]:
+    """Scan one file, returning its findings (empty list if clean).
+
+    A file that cannot be read is NOT silently skipped: a warning is
+    logged and appended to ``warnings`` (and to ``errors`` when a list is
+    passed, for callers that collect them) and scanning continues with
+    the other files.
+    """
     language = _language_for(path)
     if language is None:
         return []
@@ -135,13 +150,211 @@ def scan_file(path: str, rel_path: str) -> list[Finding]:
         with open(path, encoding="utf-8", errors="replace") as handle:
             lines = handle.readlines()
     except OSError as exc:
+        message = f"cannot read {rel_path}: {exc}"
+        logger.warning(message)
+        if warnings is not None:
+            warnings.append(message)
+        if errors is not None:
+            errors.append(message)
         return []
 
     findings: list[Finding] = []
+    # Multi-line strings / block comments: lines fully inside them are
+    # prose or examples, not code, and must not trigger rules.
+    in_triple: str | None = None  # Python: the ''' / """ delimiter open
+    in_block_comment = False  # JS/TS: inside a /* ... */ comment
     for lineno, raw_line in enumerate(lines, start=1):
         line = raw_line.rstrip("\n")
+        if language == "py":
+            if in_triple is not None:
+                in_triple = _triple_quote_state(line, in_triple)
+                continue
+        elif in_block_comment:
+            in_block_comment = _block_comment_state(line, in_block_comment)
+            continue
         findings.extend(_scan_line(line, language, rel_path, lineno))
+        if language == "py":
+            in_triple = _triple_quote_state(line, None)
+        else:
+            in_block_comment = _block_comment_state(line, False)
     return findings
+
+
+def _triple_quote_state(line: str, current: str | None) -> str | None:
+    """Track a Python triple-quoted string across lines.
+
+    Returns the ``'''`` / ``\"\"\"`` delimiter still open at the end of
+    *line* (``current`` is the delimiter open at its start, or ``None``).
+    Single-line strings and ``#`` comments are honoured so a ``\"\"\"``
+    inside either does not toggle the state; a line that opens and closes
+    a triple-quoted string leaves the state unchanged.
+    """
+    i, n = 0, len(line)
+    quote: str | None = None
+    while i < n:
+        if current is not None:
+            end = line.find(current, i)
+            if end == -1:
+                return current
+            current = None
+            i = end + 3
+            continue
+        ch = line[i]
+        if quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "#":
+            break
+        if ch in ("'", '"'):
+            if line.startswith(ch * 3, i):
+                current = ch * 3
+                i += 3
+                continue
+            quote = ch
+            i += 1
+            continue
+        i += 1
+    return current
+
+
+def _block_comment_state(line: str, in_comment: bool) -> bool:
+    """Track a JS/TS ``/* ... */`` block comment across lines."""
+    i, n = 0, len(line)
+    quote: str | None = None
+    while i < n:
+        ch = line[i]
+        if quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if in_comment:
+            end = line.find("*/", i)
+            if end == -1:
+                return True
+            in_comment = False
+            i = end + 2
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            continue
+        if line.startswith("//", i):
+            break
+        if line.startswith("/*", i):
+            in_comment = True
+            i += 2
+            continue
+        i += 1
+    return in_comment
+
+
+def _string_spans(line: str, language: str) -> list[tuple[int, int]]:
+    """Spans of string literals and comments on one line, as (start, end).
+
+    ``end`` is exclusive and covers the closing quote. A trailing ``#``
+    (Python) / ``//`` / ``/* ... */`` (JS) comment is a span to end of
+    line. A span that opens but never closes runs to end of line (a
+    multi-line string whose continuation lines are skipped separately).
+    """
+    spans: list[tuple[int, int]] = []
+    i, n = 0, len(line)
+    while i < n:
+        ch = line[i]
+        if language == "py" and ch == "#":
+            spans.append((i, n))
+            break
+        if language == "js" and line.startswith("//", i):
+            spans.append((i, n))
+            break
+        if language == "js" and line.startswith("/*", i):
+            end = line.find("*/", i + 2)
+            if end == -1:
+                spans.append((i, n))
+                break
+            spans.append((i, end + 2))
+            i = end + 2
+            continue
+        if ch in ("'", '"') or (language == "js" and ch == "`"):
+            quote = ch
+            if line.startswith(quote * 3, i):
+                end = line.find(quote * 3, i + 3)
+                if end == -1:
+                    spans.append((i, n))
+                    break
+                spans.append((i, end + 3))
+                i = end + 3
+                continue
+            j = i + 1
+            while j < n:
+                if line[j] == "\\":
+                    j += 2
+                    continue
+                if line[j] == quote:
+                    break
+                j += 1
+            spans.append((i, min(j + 1, n)))
+            i = j + 1
+            continue
+        i += 1
+    return spans
+
+
+def _contained_in(start: int, end: int,
+                  spans: list[tuple[int, int]]) -> bool:
+    """True when the whole [start, end) range sits inside one span."""
+    return any(s <= start and end <= e for s, e in spans)
+
+
+def _search_outside_strings(pattern: "re.Pattern[str]", line: str,
+                            spans: list[tuple[int, int]]):
+    """First match of *pattern* that is not wholly inside a string literal
+    or comment; ``None`` when every match is.
+
+    A dangerous-looking call inside a string is data, not code -- a test
+    passing ``"eval(userInput)"`` to the scanner, or a rule description
+    mentioning ``eval()``, must not be flagged as a live ``eval()`` call.
+    A match that merely *starts* inside a string but runs on into code
+    still counts: in ``{"verify_signature": False}`` the key is a string
+    by nature, but the ``: False`` disabling verification is code.
+    """
+    pos = 0
+    while pos < len(line):
+        match = pattern.search(line, pos)
+        if match is None:
+            return None
+        if not _contained_in(match.start(), match.end(), spans):
+            return match
+        pos = max(match.end(), match.start() + 1)
+    return None
+
+
+# Inline suppression: ``# fang-sast: ignore`` silences every rule on that
+# line; ``# fang-sast: ignore=FANG-204,FANG-208`` silences only those
+# rules. ``//`` works the same for JS/TS. Use it for rule definitions and
+# test data that *mention* a dangerous construct without using it.
+_SUPPRESS_RE = re.compile(
+    r"fang-sast:\s*ignore(?:\s*=\s*(?P<rules>[A-Za-z0-9\-, ]+))?")
+
+
+def _suppression_for(line: str) -> set[str] | None:
+    """Rule ids suppressed on *line*, ``{"*"}`` for a blanket ignore,
+    or ``None`` when the line carries no suppression marker."""
+    match = _SUPPRESS_RE.search(line)
+    if match is None:
+        return None
+    if not match.group("rules"):
+        return {"*"}
+    return {rule.strip().upper() for rule in
+            match.group("rules").split(",") if rule.strip()}
 
 
 def _make_finding(rule: Rule, rel_path: str, lineno: int, line: str) -> Finding:
@@ -169,34 +382,53 @@ def _scan_line(line: str, language: str, rel_path: str, lineno: int) -> list[Fin
     if language == "js" and (stripped.startswith("//") or stripped.startswith("*")):
         return findings
 
+    suppressed = _suppression_for(line)
+    if suppressed is not None and "*" in suppressed:
+        return findings
+
+    def _allowed(rule_id: str) -> bool:
+        return suppressed is None or rule_id not in suppressed
+
+    # String/comment spans: matches that start inside one are data, not
+    # code (see _search_outside_strings). Secret rules are the exception:
+    # a hardcoded secret IS the string's content, so FANG-102 keeps raw
+    # matching, and FANG-101's match starts at the variable name (code),
+    # which the same check keeps -- except inside an outer string, as in
+    # test data like scan_snippet('api_key = "..."').
+    spans = _string_spans(line, language)
+
     # --- Regex rules -------------------------------------------------------
     for rule in rules_mod.RULES:
         if rule.rule_id in ("FANG-101", "FANG-102"):
             continue  # secret rules handled separately below
         if language not in rule.languages:
             continue
+        if not _allowed(rule.rule_id):
+            continue
         for pattern in rules_mod._COMPILED[rule.rule_id]:
-            if pattern.search(line):
+            if _search_outside_strings(pattern, line, spans) is not None:
                 findings.append(_make_finding(rule, rel_path, lineno, line))
                 break  # one finding per rule per line
 
     # --- FANG-102: known secret formats ------------------------------------
-    for regex, label in rules_mod._KNOWN_SECRET_RES:
-        if regex.search(line):
-            rule = rules_mod.get_rule("FANG-102")
-            assert rule is not None
-            findings.append(_make_finding(rule, rel_path, lineno, line))
-            break
+    if _allowed("FANG-102"):
+        for regex, label in rules_mod._KNOWN_SECRET_RES:
+            if regex.search(line):
+                rule = rules_mod.get_rule("FANG-102")
+                assert rule is not None
+                findings.append(_make_finding(rule, rel_path, lineno, line))
+                break
 
     # --- FANG-101: hardcoded secret assignment -----------------------------
-    match = rules_mod._SECRET_ASSIGN_RE.search(line)
-    if match:
-        name = match.group("name").lower()
-        value = match.group("value")
-        if name not in rules_mod._SECRET_ASSIGN_EXCLUDE and rules_mod.looks_like_secret(value):
-            rule = rules_mod.get_rule("FANG-101")
-            assert rule is not None
-            findings.append(_make_finding(rule, rel_path, lineno, line))
+    if _allowed("FANG-101"):
+        match = _search_outside_strings(rules_mod._SECRET_ASSIGN_RE, line, spans)
+        if match:
+            name = match.group("name").lower()
+            value = match.group("value")
+            if name not in rules_mod._SECRET_ASSIGN_EXCLUDE and rules_mod.looks_like_secret(value):
+                rule = rules_mod.get_rule("FANG-101")
+                assert rule is not None
+                findings.append(_make_finding(rule, rel_path, lineno, line))
     return findings
 
 
@@ -215,7 +447,8 @@ def scan_path(
     if os.path.isfile(root):
         rel = os.path.basename(root)
         if _language_for(root) is not None:
-            result.findings.extend(scan_file(root, rel))
+            result.findings.extend(
+                scan_file(root, rel, warnings=result.warnings))
             result.files_scanned += 1
         return result
 
@@ -234,7 +467,8 @@ def scan_path(
             if _is_ignored(rel_path, patterns):
                 result.files_skipped += 1
                 continue
-            result.findings.extend(scan_file(full, rel_path))
+            result.findings.extend(
+                scan_file(full, rel_path, warnings=result.warnings))
             result.files_scanned += 1
 
     result.findings.sort(

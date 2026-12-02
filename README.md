@@ -175,12 +175,27 @@ tests/fixtures/
 `node_modules`, `.git`, `__pycache__`, `.venv` and similar directories are
 always skipped.
 
+## Inline suppression
+
+A line that *mentions* a dangerous construct without using it -- a rule
+definition, test data, a docstring example -- can be silenced with a
+comment on that same line (`//` works the same for JS/TS):
+
+```python
+os.system("ls")  # fang-sast: ignore            # silence every rule here
+eval(x)  # fang-sast: ignore=FANG-204           # silence only FANG-204
+```
+
+The scanner also ignores dangerous-looking code inside docstrings,
+block comments (`"""..."""`, `/* ... */`) and string literals on its own:
+only code that actually runs is flagged.
+
 ## Verified status
 
-- **Tests: 85 passing / 85 total**, run with `python3 -m unittest discover -s tests` on **2026-11-30** (Python 3.12.3).
+- **Tests: 103 passing / 103 total**, run with `python3 -m pytest -q` on **2026-12-02** (Python 3.12.3).
 - Coverage: per-rule positive **and** negative cases, the vulnerable/clean
   fixture files (vulnerable Python fixture: 20 findings; vulnerable JS
-  fixture: 23 findings; both clean fixtures: 0 findings), scanner
+  fixture: 24 findings; both clean fixtures: 0 findings), scanner
   behaviour (`.sastignore`, default excludes, thresholds), all three
   report formats, and CLI exit codes.
 - No invented numbers: the test count above is the real, executed count.

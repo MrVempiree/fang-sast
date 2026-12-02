@@ -54,18 +54,21 @@ class TestSecrets(unittest.TestCase):
         self.assertIn("FANG-101", rule_ids(findings))
 
     def test_fang102_aws_key(self):
-        findings = scan_snippet('key = "AKIAIOSFODNN7EXAMPLE"\n')
+        # Test data: a fake key inside a string literal, not a real
+        # credential in this repo -- hence the suppression marker.
+        findings = scan_snippet('key = "AKIAIOSFODNN7EXAMPLE"\n')  # fang-sast: ignore
         self.assertIn("FANG-102", rule_ids(findings))
         self.assertEqual(findings[0].severity, "critical")
 
     def test_fang102_github_token(self):
         findings = scan_snippet(
-            'token = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"\n'
+            'token = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"\n'  # fang-sast: ignore
         )
         self.assertIn("FANG-102", rule_ids(findings))
 
     def test_fang102_private_key(self):
-        findings = scan_snippet("key = '-----BEGIN RSA PRIVATE KEY-----'\n")
+        # Test data (fake key block in a string) -- see above.
+        findings = scan_snippet("key = '-----BEGIN RSA PRIVATE KEY-----'\n")  # fang-sast: ignore
         self.assertIn("FANG-102", rule_ids(findings))
 
     def test_fang213_hardcoded_secret_key(self):
@@ -139,8 +142,18 @@ class TestInjection(unittest.TestCase):
         self.assertEqual(findings, [])
 
     def test_fang208_js_exec(self):
+        # Bare exec( is FANG-204's pattern, not FANG-208's: one construct,
+        # one finding. child_process.exec is the FANG-208 case in JS.
         findings = scan_snippet('exec("ls " + userInput);\n', suffix=".js")
-        self.assertIn("FANG-208", rule_ids(findings))
+        self.assertEqual(rule_ids(findings), {"FANG-204"})
+
+    def test_fang208_js_child_process_exec(self):
+        # child_process.exec( is FANG-208's alone -- FANG-204's bare-exec
+        # pattern must not double-report the same call.
+        findings = scan_snippet(
+            'child_process.exec("ls " + userInput);\n', suffix=".js"
+        )
+        self.assertEqual(rule_ids(findings), {"FANG-208"})
 
     def test_fang208_js_execfile_is_clean(self):
         findings = scan_snippet(
@@ -289,7 +302,7 @@ class TestFixtureFiles(unittest.TestCase):
     def test_vulnerable_js_fixture(self):
         path = os.path.join(FIXTURES_DIR, "vulnerable.js")
         findings = scan_file(path, "vulnerable.js")
-        self.assertEqual(len(findings), 23)
+        self.assertEqual(len(findings), 24)
         self.assertEqual(
             rule_ids(findings),
             {
@@ -314,6 +327,116 @@ class TestFixtureFiles(unittest.TestCase):
         self.assertTrue(first.evidence)
         self.assertTrue(first.fix)
         self.assertTrue(first.cwe.startswith("CWE-"))
+
+
+class TestSecretAssignmentShapes(unittest.TestCase):
+    """FANG-101 must catch secrets however the assignment is written."""
+
+    def test_annotated_assignment(self):
+        findings = scan_snippet(
+            'api_key: str = "A9f8K2mQ7xP4wR1tY6vB3nH8sD5jF2kL"\n')
+        self.assertIn("FANG-101", rule_ids(findings))
+
+    def test_dict_literal_entry(self):
+        findings = scan_snippet(
+            'config = {"api_key": "A9f8K2mQ7xP4wR1tY6vB3nH8sD5jF2kL"}\n')
+        self.assertIn("FANG-101", rule_ids(findings))
+
+    def test_dict_literal_single_quotes(self):
+        findings = scan_snippet(
+            "config = {'password': 'Sup3rS3cretP@ssw0rd!'}\n")
+        self.assertIn("FANG-101", rule_ids(findings))
+
+    def test_js_object_literal(self):
+        findings = scan_snippet(
+            'const cfg = {apiKey: "A9f8K2mQ7xP4wR1tY6vB3nH8sD5jF2kL"};\n',
+            suffix=".js")
+        self.assertIn("FANG-101", rule_ids(findings))
+
+    def test_env_get_fallback_literal_is_a_secret(self):
+        # os.environ.get("ENV", "fallback") hardcodes the fallback value.
+        findings = scan_snippet(
+            'api_key = os.environ.get("API_KEY", '
+            '"A9f8K2mQ7xP4wR1tY6vB3nH8sD5jF2kL")\n')
+        self.assertIn("FANG-101", rule_ids(findings))
+
+    def test_dict_literal_placeholder_is_clean(self):
+        findings = scan_snippet('config = {"api_key": "changeme"}\n')
+        self.assertEqual(findings, [])
+
+
+class TestStringsAndCommentsAreData(unittest.TestCase):
+    """Dangerous-looking text inside strings, docstrings and comments is
+    data, not code, and must not be flagged."""
+
+    def test_docstring_content_is_not_flagged(self):
+        findings = scan_snippet(
+            '"""\n'
+            "Example of what not to do:\n"
+            '    os.system("rm -rf /")\n'
+            "    eval(user_input)\n"
+            '"""\n'
+            "x = 1\n"
+        )
+        self.assertEqual(findings, [])
+
+    def test_code_after_docstring_still_scanned(self):
+        findings = scan_snippet(
+            '"""\n'
+            '    os.system("rm -rf /")\n'
+            '"""\n'
+            'os.system("ls")\n'
+        )
+        self.assertIn("FANG-208", rule_ids(findings))
+
+    def test_js_block_comment_is_not_flagged(self):
+        findings = scan_snippet(
+            "/*\n"
+            ' os.system("ls");\n'
+            " eval(userInput);\n"
+            "*/\n"
+            "var x = 1;\n",
+            suffix=".js",
+        )
+        self.assertEqual(findings, [])
+
+    def test_code_after_block_comment_still_scanned(self):
+        findings = scan_snippet(
+            "/* os.system(\"ls\"); */\n"
+            "eval(userInput);\n",
+            suffix=".js",
+        )
+        self.assertIn("FANG-204", rule_ids(findings))
+
+    def test_dangerous_call_inside_a_string_is_not_flagged(self):
+        findings = scan_snippet('x = "eval(userInput)"\n')
+        self.assertEqual(findings, [])
+
+    def test_trailing_comment_is_not_flagged(self):
+        findings = scan_snippet('x = 1  # os.system("ls")\n')
+        self.assertEqual(findings, [])
+
+    def test_rule_description_mention_is_not_flagged(self):
+        # A string that merely describes eval() is not a call to it.
+        findings = scan_snippet(
+            'title = "Dangerous eval() / code execution from string"\n')
+        self.assertEqual(findings, [])
+
+    def test_dict_key_string_does_not_hide_real_finding(self):
+        # {"verify_signature": False} really does disable verification.
+        findings = scan_snippet(
+            'jwt.decode(token, options={"verify_signature": False})\n')
+        self.assertIn("FANG-214", rule_ids(findings))
+
+    def test_suppression_comment_silences_the_line(self):
+        findings = scan_snippet(
+            'os.system("ls")  # fang-sast: ignore\n')
+        self.assertEqual(findings, [])
+
+    def test_suppression_comment_can_target_one_rule(self):
+        findings = scan_snippet(
+            'eval(user_input); os.system("ls")  # fang-sast: ignore=FANG-204\n')
+        self.assertEqual(rule_ids(findings), {"FANG-208"})
 
 
 if __name__ == "__main__":

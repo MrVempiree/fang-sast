@@ -183,7 +183,9 @@ RULES: tuple[Rule, ...] = (
         languages=("py", "js"),
         patterns=(
             r"""\beval\s*\(""",
-            r"""\bexec\s*\(""",
+            # Bare exec( only: a method call like child_process.exec( is
+            # FANG-208's, and listing both double-reported the same line.
+            r"""(?<!\.)\bexec\s*\(""",
             r"""new\s+Function\s*\(""",
             r"""setTimeout\s*\(\s*["'`]""",
             r"""setInterval\s*\(\s*["'`]""",
@@ -264,7 +266,10 @@ RULES: tuple[Rule, ...] = (
             r"""commands\.getoutput\s*\(""",
             r"""child_process\.(exec|execSync|spawnSync)\s*\(""",
             r"""require\s*\(\s*["']child_process["']\s*\)\s*\.\s*exec""",
-            r"""\bexec(Sync)?\s*\(""",
+            r"""\bexecSync\s*\(""",  # JS only (no such builtin in Python).
+            # NOTE: bare exec( is deliberately NOT listed here -- it is
+            # FANG-204's pattern, and listing it here double-reported the
+            # same line as both FANG-204 and FANG-208.
         ),
         fix="Avoid the shell entirely: use subprocess.run([...]) with an "
             "argument list (shell=False), or Node's execFile/spawn with an "
@@ -391,8 +396,8 @@ RULES: tuple[Rule, ...] = (
         cwe="CWE-94",
         languages=("py", "js"),
         patterns=(
-            r"""render_template_string\s*\(""",
-            r"""jinja2\.Template\s*\(""",
+            r"""\brender_template_string\s*\(""",
+            r"""\bjinja2\.Template\s*\(""",
             r"""<%-\s*[^%]*%>""",  # EJS unescaped output
             r"""\{\{\{\s*[^}]*\}\}\}""",  # Handlebars triple-stache (unescaped)
         ),
@@ -435,10 +440,21 @@ _KNOWN_SECRET_RES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(p), label) for p, label in KNOWN_SECRET_FORMATS
 ]
 
+# A credential variable assigned a literal. Matches plain assignments
+# (``api_key = "..."``), annotated assignments (``api_key: str = "..."``),
+# dict / object-literal entries (``{"api_key": "..."}``), and an
+# ``os.environ.get("ENV", "fallback")`` whose *fallback* is a literal
+# (``os.environ.get("ENV")`` with no fallback is clean -- the value comes
+# from the environment, not the source). The name may be quoted, as in a
+# dict literal; the value must be a quoted literal.
 _SECRET_ASSIGN_RE = re.compile(
-    r"""(?i)\b(?P<name>"""
+    r"""(?i)["']?(?P<name>"""
     + "|".join(SECRET_VAR_NAMES)
-    + r""")\b\s*(?:[:=]|=\s*os\.environ\.get\s*\()?\s*=\s*["'](?P<value>[^"']+)["']"""
+    + r""")["']?"""
+    r"""\s*(?::\s*[A-Za-z_][A-Za-z0-9_\[\], ]*)?"""  # optional type annotation
+    r"""\s*[:=]\s*"""
+    r"""(?:os\.environ\.get\s*\(\s*["'][^"']+["']\s*,\s*)?"""
+    r"""["'](?P<value>[^"']+)["']"""
 )
 
 # SECRET_KEY-style assignment is covered by FANG-213; exclude those names

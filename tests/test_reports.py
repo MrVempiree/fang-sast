@@ -21,7 +21,7 @@ class TestReports(unittest.TestCase):
         self.assertIn("FANG-101", text)
         self.assertIn("FANG-102", text)
         self.assertIn("vulnerable.py", text)
-        self.assertIn("Findings: 43", text)
+        self.assertIn("Findings: 44", text)
         self.assertIn("CRITICAL", text)
 
     def test_terminal_clean_report(self):
@@ -33,9 +33,9 @@ class TestReports(unittest.TestCase):
         text = format_json(self.result, "fixtures")
         payload = json.loads(text)
         self.assertEqual(payload["tool"], "fang-sast")
-        self.assertEqual(payload["findings"], 43)
+        self.assertEqual(payload["findings"], 44)
         self.assertEqual(payload["counts_by_severity"]["critical"], 2)
-        self.assertEqual(len(payload["results"]), 43)
+        self.assertEqual(len(payload["results"]), 44)
         first = payload["results"][0]
         for key in (
             "rule_id", "title", "severity", "category", "cwe",

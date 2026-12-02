@@ -101,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
         for error in result.errors:
             print(f"fang-sast: error: {error}", file=sys.stderr)
         return EXIT_ERROR
+    for warning in result.warnings:
+        print(f"fang-sast: warning: {warning}", file=sys.stderr)
 
     text = render(result, args.path, args.fmt)
     if args.output:

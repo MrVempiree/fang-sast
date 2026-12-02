@@ -22,6 +22,7 @@ const hash2 = crypto.createHash("sha1").update(data).digest("hex");
 const { exec } = require("child_process");
 exec("ls " + userInput);
 execSync("rm " + filename);
+child_process.exec("ls " + userInput);
 
 const res = await fetch(userUrl);
 const data2 = await axios.get(userUrl);

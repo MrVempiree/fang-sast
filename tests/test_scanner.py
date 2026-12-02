@@ -13,8 +13,8 @@ FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
 class TestScanPath(unittest.TestCase):
     def test_scan_fixtures_directory(self):
         result = scan_path(FIXTURES_DIR)
-        # vulnerable.py (20) + vulnerable.js (23); clean files add nothing.
-        self.assertEqual(len(result.findings), 43)
+        # vulnerable.py (20) + vulnerable.js (22); clean files add nothing.
+        self.assertEqual(len(result.findings), 44)
         self.assertEqual(result.files_scanned, 4)
         self.assertEqual(result.files_skipped, 0)
 
@@ -89,7 +89,7 @@ class TestScanResult(unittest.TestCase):
         result = scan_path(FIXTURES_DIR)
         counts = result.counts_by_severity()
         self.assertEqual(counts["critical"], 2)  # two FANG-102 in vulnerable.js
-        self.assertEqual(sum(counts.values()), 43)
+        self.assertEqual(sum(counts.values()), 44)
 
     def test_worst_severity(self):
         result = scan_path(FIXTURES_DIR)
@@ -128,6 +128,29 @@ class TestScanResult(unittest.TestCase):
             self.assertIn(rule.severity, ("critical", "high", "medium", "low"))
             self.assertTrue(rule.fix)
             self.assertTrue(rule.cwe.startswith("CWE-"))
+
+    def test_unreadable_file_warns_and_scan_continues(self):
+        """An unreadable file is reported as a warning, not silently
+        skipped and not fatal to the rest of the scan."""
+        from fang_sast.scanner import scan_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = os.path.join(tmp, "bad.py")
+            # Dangling symlink: os.walk lists it as a file, open() fails.
+            os.symlink(os.path.join(tmp, "missing.py"), bad)
+            good = os.path.join(tmp, "good.py")
+            with open(good, "w", encoding="utf-8") as handle:
+                handle.write('os.system("ls")\n')
+            result = scan_path(tmp)
+            self.assertEqual(len(result.findings), 1)
+            self.assertEqual(result.files_scanned, 2)
+            self.assertEqual(result.errors, [])
+            self.assertEqual(len(result.warnings), 1)
+            self.assertIn("bad.py", result.warnings[0])
+            # Direct call: the warning list is filled, findings are empty.
+            warnings: list[str] = []
+            self.assertEqual(scan_file(bad, "bad.py", warnings=warnings), [])
+            self.assertEqual(len(warnings), 1)
 
 
 if __name__ == "__main__":
