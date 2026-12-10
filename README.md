@@ -119,6 +119,36 @@ Files scanned: 1  Files skipped: 0  Findings: 0
 No findings. Clean.
 ```
 
+## Demo
+
+One command, no install — scan the bundled vulnerable fixture:
+
+```bash
+python -m fang_sast tests/fixtures/vulnerable.py
+```
+
+Real output, trimmed to the summary and the first two findings (the full run
+lists all 20; exit code 1, because findings exceed the default
+`--fail-on high` threshold):
+
+```text
+fang-sast scan of tests/fixtures/vulnerable.py
+Files scanned: 1  Files skipped: 0  Findings: 20
+Severity: high: 13  medium: 7
+
+[HIGH] FANG-101  Hardcoded secret or credential  (CWE-798)
+    vulnerable.py:14
+    evidence: api_key = "A9f8K2mQ7xP4wR1tY6vB3nH8sD5jF2kL"
+
+[HIGH] FANG-201  SQL query built by string concatenation  (CWE-89)
+    vulnerable.py:20
+    evidence: cursor.execute("SELECT * FROM users WHERE id = " + user_id)
+```
+
+The same command against `tests/fixtures/clean.py` reports
+`Findings: 0` — `No findings. Clean.` That contrast is the point: the scanner
+flags real flaws in the vulnerable fixture and stays silent on the clean one.
+
 ## Rules
 
 18 rules, all with a CWE reference and fix guidance (`fang-sast --list-rules`):
