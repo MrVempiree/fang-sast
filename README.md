@@ -192,7 +192,7 @@ only code that actually runs is flagged.
 
 ## Verified status
 
-- **Tests: 103 passing / 103 total**, run with `python3 -m pytest -q` on **2026-12-02** (Python 3.12.3).
+- **Tests: 120 passing / 120 total**, run with `python3 -m pytest -q` on **2026-12-10** (Python 3.12.3).
 - Coverage: per-rule positive **and** negative cases, the vulnerable/clean
   fixture files (vulnerable Python fixture: 20 findings; vulnerable JS
   fixture: 24 findings; both clean fixtures: 0 findings), scanner
