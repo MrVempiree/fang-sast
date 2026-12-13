@@ -76,7 +76,7 @@ Severity: high: 13  medium: 7
 
 [HIGH] FANG-101  Hardcoded secret or credential  (CWE-798)
     vulnerable.py:14
-    evidence: api_key = "A9f8K2mQ7xP4wR1tY6vB3nH8sD5jF2kL"
+    evidence: [redacted: secret-bearing line]
     fix: Move the secret to an environment variable or a secrets manager
     (e.g. os.environ / process.env) and rotate the exposed value; never
     commit real credentials.
@@ -138,7 +138,7 @@ Severity: high: 13  medium: 7
 
 [HIGH] FANG-101  Hardcoded secret or credential  (CWE-798)
     vulnerable.py:14
-    evidence: api_key = "A9f8K2mQ7xP4wR1tY6vB3nH8sD5jF2kL"
+    evidence: [redacted: secret-bearing line]
 
 [HIGH] FANG-201  SQL query built by string concatenation  (CWE-89)
     vulnerable.py:20
@@ -222,7 +222,7 @@ only code that actually runs is flagged.
 
 ## Verified status
 
-- **Tests: 120 passing / 120 total**, run with `python3 -m pytest -q` on **2026-12-10** (Python 3.12.3).
+- **Tests: 124 passing / 124 total**, run with `python3 -m unittest discover -s tests` on **2026-12-13** (Python 3.12.3).
 - Coverage: per-rule positive **and** negative cases, the vulnerable/clean
   fixture files (vulnerable Python fixture: 20 findings; vulnerable JS
   fixture: 24 findings; both clean fixtures: 0 findings), scanner
