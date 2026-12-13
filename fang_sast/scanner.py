@@ -345,19 +345,34 @@ _SUPPRESS_RE = re.compile(
     r"fang-sast:\s*ignore(?:\s*=\s*(?P<rules>[A-Za-z0-9\-, ]+))?")
 
 
-def _suppression_for(line: str) -> set[str] | None:
+def _suppression_for(line: str, spans: list[tuple[int, int]] | None = None) -> set[str] | None:
     """Rule ids suppressed on *line*, ``{"*"}`` for a blanket ignore,
     or ``None`` when the line carries no suppression marker."""
     match = _SUPPRESS_RE.search(line)
     if match is None:
         return None
+    if spans is not None:
+        # Marker must sit in a comment span, not inside a string literal:
+        # eval(x); s = "fang-sast: ignore" must not silence the eval.
+        in_comment = any(
+            s <= match.start() < e and line[s:s + 2] in ("#", "//", "/*")
+            or s <= match.start() < e and line[s] == "#"
+            for s, e in spans)
+        if not in_comment:
+            return None
     if not match.group("rules"):
         return {"*"}
     return {rule.strip().upper() for rule in
             match.group("rules").split(",") if rule.strip()}
 
 
+_SECRET_RULES = {"FANG-101", "FANG-102", "FANG-213"}
+
+
 def _make_finding(rule: Rule, rel_path: str, lineno: int, line: str) -> Finding:
+    # A secret scanner must not republish the secret into CI logs / reports.
+    evidence = ("[redacted: secret-bearing line]" if rule.rule_id in _SECRET_RULES
+                else line.strip()[:200])
     return Finding(
         rule_id=rule.rule_id,
         title=rule.title,
@@ -366,7 +381,7 @@ def _make_finding(rule: Rule, rel_path: str, lineno: int, line: str) -> Finding:
         cwe=rule.cwe,
         file=rel_path,
         line=lineno,
-        evidence=line.strip()[:200],
+        evidence=evidence,
         fix=rule.fix,
     )
 
@@ -382,7 +397,8 @@ def _scan_line(line: str, language: str, rel_path: str, lineno: int) -> list[Fin
     if language == "js" and (stripped.startswith("//") or stripped.startswith("*")):
         return findings
 
-    suppressed = _suppression_for(line)
+    spans = _string_spans(line, language)
+    suppressed = _suppression_for(line, spans)
     if suppressed is not None and "*" in suppressed:
         return findings
 
@@ -395,8 +411,6 @@ def _scan_line(line: str, language: str, rel_path: str, lineno: int) -> list[Fin
     # matching, and FANG-101's match starts at the variable name (code),
     # which the same check keeps -- except inside an outer string, as in
     # test data like scan_snippet('api_key = "..."').
-    spans = _string_spans(line, language)
-
     # --- Regex rules -------------------------------------------------------
     for rule in rules_mod.RULES:
         if rule.rule_id in ("FANG-101", "FANG-102"):
@@ -446,6 +460,9 @@ def scan_path(
 
     if os.path.isfile(root):
         rel = os.path.basename(root)
+        if _is_ignored(rel, patterns):
+            result.files_skipped += 1
+            return result
         if _language_for(root) is not None:
             result.findings.extend(
                 scan_file(root, rel, warnings=result.warnings))
