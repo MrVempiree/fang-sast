@@ -151,7 +151,7 @@ flags real flaws in the vulnerable fixture and stays silent on the clean one.
 
 ## Rules
 
-18 rules, all with a CWE reference and fix guidance (`fang-sast --list-rules`):
+20 rules, all with a CWE reference and fix guidance (`fang-sast --list-rules`):
 
 | ID | Severity | What it catches |
 |----|----------|-----------------|
@@ -173,6 +173,8 @@ flags real flaws in the vulnerable fixture and stays silent on the clean one.
 | FANG-214 | high | JWT signature verification disabled |
 | FANG-215 | high | Template injection: `render_template_string`, EJS `<%-`, Handlebars `{{{` |
 | FANG-216 | medium | CORS allows any origin (`*`) |
+| FANG-217 | high | XXE-prone XML parsing: lxml `resolve_entities=True` / `load_dtd=True` / `no_network=False`, external entities enabled |
+| FANG-218 | high | Archive extraction without a path-traversal filter: `extractall()` with no `filter=` (Zip/Tar Slip) |
 
 ### What it is (and isn't)
 
@@ -222,7 +224,7 @@ only code that actually runs is flagged.
 
 ## Verified status
 
-- **Tests: 124 passing / 124 total**, run with `python3 -m unittest discover -s tests` on **2026-12-13** (Python 3.12.3).
+- **Tests: 132 passing / 132 total**, run with `python3 -m unittest discover -s tests` on **2026-12-15** (Python 3.12.3).
 - Coverage: per-rule positive **and** negative cases, the vulnerable/clean
   fixture files (vulnerable Python fixture: 20 findings; vulnerable JS
   fixture: 24 findings; both clean fixtures: 0 findings), scanner
@@ -238,7 +240,7 @@ fang-sast/
 │   ├── __init__.py      # package, version
 │   ├── __main__.py      # `python -m fang_sast`
 │   ├── cli.py           # argparse, exit codes
-│   ├── rules.py         # the 18 rules (regexes, severities, CWE, fixes)
+│   ├── rules.py         # the 20 rules (regexes, severities, CWE, fixes)
 │   ├── scanner.py       # tree walk, .sastignore, findings
 │   └── report.py        # terminal / JSON / Markdown formatters
 ├── tests/

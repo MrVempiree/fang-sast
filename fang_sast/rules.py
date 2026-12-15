@@ -458,6 +458,53 @@ RULES: tuple[Rule, ...] = (
             "responses from your API (and, with credentials, act as the "
             "user).",
     ),
+    Rule(
+        rule_id="FANG-217",
+        title="XXE-prone XML parsing (external entities enabled)",
+        severity="high",
+        category="injection",
+        cwe="CWE-611",
+        languages=("py",),
+        patterns=(
+            # lxml with entity resolution / DTD loading / network on.
+            r"""XMLParser\s*\([^)]*resolve_entities\s*=\s*True""",
+            r"""XMLParser\s*\([^)]*load_dtd\s*=\s*True""",
+            r"""XMLParser\s*\([^)]*no_network\s*=\s*False""",
+            # minidom/sax do not resolve external entities by default;
+            # explicitly turning the feature on is the dangerous form.
+            r"""setFeature\s*\([^)]*external-general-entities["']\s*,\s*True""",
+            r"""setFeature\s*\([^)]*external-parameter-entities["']\s*,\s*True""",
+        ),
+        fix="Parse untrusted XML with defusedxml, or an lxml parser with "
+            "resolve_entities=False, load_dtd=False and no_network=True "
+            "(the lxml defaults) -- never enable external entities on "
+            "attacker-controlled documents.",
+        description="XML parsers that resolve external entities let a "
+            "crafted document read local files and make server-side "
+            "requests (XXE).",
+    ),
+    Rule(
+        rule_id="FANG-218",
+        title="Archive extraction without path-traversal filter (Zip/Tar Slip)",
+        severity="high",
+        category="path-traversal",
+        cwe="CWE-22",
+        languages=("py",),
+        patterns=(
+            # extractall() with no filter= argument: archive member
+            # names like ../../etc/cron.d/x are written verbatim.
+            # The negative lookahead excludes the safe
+            # extractall(filter="data") form.
+            r"""\.extractall\s*\((?![^)]*filter\s*=)[^)]*\)""",
+        ),
+        fix="Extract with tarfile's data filter "
+            "(extractall(filter='data'), Python 3.12+) or validate every "
+            "member path stays inside the destination directory before "
+            "writing it.",
+        description="Extracting an untrusted archive without a path "
+            "filter lets member names containing ../ write files "
+            "anywhere the process can write (Zip Slip / Tar Slip).",
+    ),
 )
 
 # Pre-compile for speed.

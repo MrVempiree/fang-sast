@@ -37,7 +37,7 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn("FANG-101", proc.stdout)
         self.assertIn("FANG-216", proc.stdout)
-        self.assertIn("18 rules", proc.stdout)
+        self.assertIn("20 rules", proc.stdout)
 
     def test_clean_path_exits_zero(self):
         proc = run_cli(os.path.join(FIXTURES_DIR, "clean.py"))

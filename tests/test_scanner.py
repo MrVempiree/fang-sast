@@ -121,9 +121,9 @@ class TestScanResult(unittest.TestCase):
 
     def test_rule_registry_is_complete(self):
         rules = list_rules()
-        self.assertEqual(len(rules), 18)
+        self.assertEqual(len(rules), 20)
         ids = {r.rule_id for r in rules}
-        self.assertEqual(len(ids), 18)  # no duplicate IDs
+        self.assertEqual(len(ids), 20)  # no duplicate IDs
         for rule in rules:
             self.assertIn(rule.severity, ("critical", "high", "medium", "low"))
             self.assertTrue(rule.fix)
