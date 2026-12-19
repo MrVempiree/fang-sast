@@ -38,6 +38,12 @@ DEFAULT_EXCLUDES = {
 
 DEFAULT_IGNORE_FILE = ".sastignore"
 
+# Files larger than this are skipped with a warning: reading a huge
+# minified bundle or generated file line-by-line wastes memory and can
+# make regex rules pathologically slow. 2 MiB is far above any
+# hand-written source file.
+MAX_FILE_BYTES = 2 * 1024 * 1024
+
 
 @dataclass
 class Finding:
@@ -136,6 +142,14 @@ def _language_for(path: str) -> str | None:
 def scan_file(path: str, rel_path: str,
               errors: list[str] | None = None,
               warnings: list[str] | None = None) -> list[Finding]:
+    findings, _scanned = _scan_file_detailed(path, rel_path, errors, warnings)
+    return findings
+
+
+def _scan_file_detailed(path: str, rel_path: str,
+                        errors: list[str] | None = None,
+                        warnings: list[str] | None = None,
+                        ) -> tuple[list[Finding], bool]:
     """Scan one file, returning its findings (empty list if clean).
 
     A file that cannot be read is NOT silently skipped: a warning is
@@ -145,18 +159,32 @@ def scan_file(path: str, rel_path: str,
     """
     language = _language_for(path)
     if language is None:
-        return []
-    try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            lines = handle.readlines()
-    except OSError as exc:
-        message = f"cannot read {rel_path}: {exc}"
+        return [], False
+
+    def _skip(message: str) -> tuple[list[Finding], bool]:
         logger.warning(message)
         if warnings is not None:
             warnings.append(message)
         if errors is not None:
             errors.append(message)
-        return []
+        return [], False
+
+    try:
+        size = os.path.getsize(path)
+    except OSError as exc:
+        return _skip(f"cannot read {rel_path}: {exc}")
+    if size > MAX_FILE_BYTES:
+        return _skip(
+            f"skipped {rel_path}: {size} bytes exceeds the "
+            f"{MAX_FILE_BYTES}-byte scan limit")
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_FILE_BYTES + 1)
+    except OSError as exc:
+        return _skip(f"cannot read {rel_path}: {exc}")
+    if b"\x00" in raw[:8192]:
+        return _skip(f"skipped {rel_path}: binary content, not source code")
+    lines = raw.decode("utf-8", errors="replace").splitlines(keepends=True)
 
     findings: list[Finding] = []
     # Multi-line strings / block comments: lines fully inside them are
@@ -177,7 +205,7 @@ def scan_file(path: str, rel_path: str,
             in_triple = _triple_quote_state(line, None)
         else:
             in_block_comment = _block_comment_state(line, False)
-    return findings
+    return findings, True
 
 
 def _triple_quote_state(line: str, current: str | None) -> str | None:
@@ -454,6 +482,12 @@ def scan_path(
     """Recursively scan *root* (a file or a directory)."""
     result = ScanResult()
     root = os.path.abspath(root)
+    if ignore_file is not None and not os.path.isfile(ignore_file):
+        # An explicitly requested ignore file that does not exist is a
+        # user error, not "no patterns": silently scanning everything
+        # the user meant to exclude is the worst outcome.
+        result.errors.append(f"ignore file does not exist: {ignore_file}")
+        return result
     patterns = load_ignore_patterns(root if os.path.isdir(root) else os.path.dirname(root), ignore_file)
     if extra_excludes:
         patterns.extend(extra_excludes)
@@ -464,9 +498,13 @@ def scan_path(
             result.files_skipped += 1
             return result
         if _language_for(root) is not None:
-            result.findings.extend(
-                scan_file(root, rel, warnings=result.warnings))
-            result.files_scanned += 1
+            findings, scanned = _scan_file_detailed(
+                root, rel, warnings=result.warnings)
+            result.findings.extend(findings)
+            if scanned:
+                result.files_scanned += 1
+            else:
+                result.files_skipped += 1
         return result
 
     if not os.path.isdir(root):
@@ -484,9 +522,13 @@ def scan_path(
             if _is_ignored(rel_path, patterns):
                 result.files_skipped += 1
                 continue
-            result.findings.extend(
-                scan_file(full, rel_path, warnings=result.warnings))
-            result.files_scanned += 1
+            findings, scanned = _scan_file_detailed(
+                full, rel_path, warnings=result.warnings)
+            result.findings.extend(findings)
+            if scanned:
+                result.files_scanned += 1
+            else:
+                result.files_skipped += 1
 
     result.findings.sort(
         key=lambda f: (-SEVERITY_RANK[f.severity], f.file, f.line)
@@ -497,4 +539,5 @@ def scan_path(
 __all__ = [
     "Finding", "ScanResult", "scan_file", "scan_path",
     "load_ignore_patterns", "EXTENSION_LANGUAGE", "DEFAULT_EXCLUDES",
+    "MAX_FILE_BYTES",
 ]

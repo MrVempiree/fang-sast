@@ -143,7 +143,10 @@ class TestScanResult(unittest.TestCase):
                 handle.write('os.system("ls")\n')
             result = scan_path(tmp)
             self.assertEqual(len(result.findings), 1)
-            self.assertEqual(result.files_scanned, 2)
+            # Only the readable file counts as scanned; the unreadable
+            # one is skipped (with the warning asserted below).
+            self.assertEqual(result.files_scanned, 1)
+            self.assertEqual(result.files_skipped, 1)
             self.assertEqual(result.errors, [])
             self.assertEqual(len(result.warnings), 1)
             self.assertIn("bad.py", result.warnings[0])

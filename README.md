@@ -224,7 +224,7 @@ only code that actually runs is flagged.
 
 ## Verified status
 
-- **Tests: 132 passing / 132 total**, run with `python3 -m unittest discover -s tests` on **2026-12-15** (Python 3.12.3).
+- **Tests: 136 passing / 136 total**, run with `python3 -m unittest discover -s tests` on **2026-12-19** (Python 3.12.3).
 - Coverage: per-rule positive **and** negative cases, the vulnerable/clean
   fixture files (vulnerable Python fixture: 20 findings; vulnerable JS
   fixture: 24 findings; both clean fixtures: 0 findings), scanner
