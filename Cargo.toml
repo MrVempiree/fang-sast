@@ -1,0 +1,10 @@
+[package]
+name = "fang-sast"
+version = "0.1.0"
+edition = "2021"
+description = "Fast SAST scanner by Lavish Gangwar — secret and dangerous-pattern detection, single binary, zero dependencies"
+license = "MIT"
+repository = "https://github.com/MrVempiree/fang-sast"
+authors = ["Lavish Gangwar"]
+
+[dependencies]
