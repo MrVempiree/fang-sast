@@ -33,15 +33,21 @@ cargo build --release
 | Weak hash | MD5 / SHA1 used for security purposes |
 | Insecure random | Non-cryptographic random for security values |
 
-## Demo (illustrative)
+## Demo
 
-The output below is illustrative, showing the format on a small fixture:
+Real output captured on 2026-12-21 by running the tool locally against a
+throwaway `demo/app.js` containing a hard-coded `api_key` assignment,
+`eval(userInput)`, and an `innerHTML` assignment (no real secret — the
+value is redacted in the output):
 
 ```text
-$ ./target/release/fang-sast ./demo
-[HIGH] hardcoded-secret demo/app.js:3 — Hard-coded secret assignment (value redacted)
-[HIGH] code-eval demo/app.js:7 — Dynamic code evaluation
-2 finding(s)
+$ cargo run --quiet -- ./demo
+[HIGH] hardcoded-secret ./demo/app.js:1 — Hard-coded api_key assignment (value redacted, 28 chars)
+[HIGH] code-eval ./demo/app.js:2 — Dynamic code evaluation (eval/Function)
+[MEDIUM] xss-innerhtml ./demo/app.js:3 — innerHTML assigned from dynamic value
+3 finding(s)
+$ echo $?
+1
 ```
 
 ## Tests
