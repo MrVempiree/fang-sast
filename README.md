@@ -8,10 +8,28 @@ codebase recursively for hard-coded secrets and dangerous patterns, prints
 redacted evidence, and exits `1` when high-severity findings exist, so it can
 gate CI.
 
-## Usage
+## Problem
+
+Dangerous patterns — hard-coded secrets, `eval`, SQL built by
+concatenation, XSS sinks, disabled TLS verification, weak hashes and
+insecure randomness — slip into codebases quietly and are usually found
+late, if at all. fang-sast is a fast first pass over your own source
+tree that flags them with redacted evidence before they ship.
+
+## Install
+
+Requires a Rust toolchain (cargo). No crates are downloaded: the binary
+has zero dependencies.
 
 ```bash
+git clone https://github.com/MrVempiree/fang-sast.git
+cd fang-sast
 cargo build --release
+```
+
+## Quick start
+
+```bash
 ./target/release/fang-sast [path] [--json]
 ./target/release/fang-sast --help
 ```
@@ -33,7 +51,7 @@ cargo build --release
 | Weak hash | MD5 / SHA1 used for security purposes |
 | Insecure random | Non-cryptographic random for security values |
 
-## Demo
+## Example
 
 Real output captured on 2026-12-21 by running the tool locally against a
 throwaway `demo/app.js` containing a hard-coded `api_key` assignment,
@@ -58,7 +76,18 @@ cargo test
 
 12 tests, all passing.
 
-## Authorised use
+## Limitations
+
+- Pattern-based, line-oriented matching: it does not do data-flow or
+  taint analysis, so context-dependent bugs can be missed and safe code
+  can be flagged. Read the evidence line before acting.
+- Seven rules only (see the table above); it is a first-pass safety net
+  for your own code and CI, not a replacement for a manual review or a
+  full SAST engine.
+- Secret detection is heuristic (placeholder-aware); a short or
+  obviously fake value will not be flagged.
+
+## Responsible use
 
 Use this tool only on code you own or are authorised to test. It is a
 defensive scanner: it reads files and reports patterns; it never executes the
